@@ -1,0 +1,255 @@
+{
+  "name": "ExoWatch — 04 Weekly digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "scheduleTrigger-1",
+      "name": "Weekly (Mon 08:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT i.id, i.title, i.url, i.category, i.relevance, i.summary_fr, i.brand, i.product,\n       (COALESCE(i.paywall, false) OR COALESCE(s.paywall, false)) AS paywall,\n       s.name AS source_name\nFROM items i JOIN sources s ON s.id = i.source_id\nWHERE i.status = 'classified'\n  AND COALESCE(i.published_at, i.fetched_at) >= now() - interval '7 days'\nORDER BY i.category, i.relevance DESC;",
+        "options": {}
+      },
+      "id": "postgres-2",
+      "name": "Get week classified",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst rows = $input.all().map(e => e.json);\nconst now = new Date();\nconst start = new Date(now.getTime() - 7 * 864e5);\nconst fmt = (d) => d.toISOString().slice(0, 10);\n\nconst PAYWALL_DOMAINS = ['wsj.com','ft.com','bloomberg.com','nytimes.com','economist.com','theinformation.com','statnews.com','medtechdive.com'];\nconst host = (u) => {\n  u = String(u || '');\n  let s = u.indexOf('://'); if (s >= 0) u = u.slice(s + 3);\n  let sl = u.indexOf('/'); if (sl >= 0) u = u.slice(0, sl);\n  let q = u.indexOf('?'); if (q >= 0) u = u.slice(0, q);\n  let at = u.lastIndexOf('@'); if (at >= 0) u = u.slice(at + 1);\n  let co = u.indexOf(':'); if (co >= 0) u = u.slice(0, co);\n  u = u.toLowerCase();\n  if (u.indexOf('www.') === 0) u = u.slice(4);\n  return u;\n};\nconst isPaywalled = (r) => r.paywall === true || PAYWALL_DOMAINS.some(d => { const h = host(r.url); return h === d || h.endsWith('.' + d); });\n\nconst norm = (s) => (s || '').toString().trim().toLowerCase();\nconst mdlink = (name, url) => '[' + (name || 'source') + '](' + url + ')';\nconst groups = new Map();\nconst singles = [];\nfor (const r of rows) {\n  r._paywall = isPaywalled(r);\n  if (r.brand && r.product) {\n    const key = norm(r.brand) + '|' + norm(r.product);\n    if (!groups.has(key)) groups.set(key, []);\n    groups.get(key).push(r);\n  } else {\n    singles.push(r);\n  }\n}\nconst merged = [];\nfor (const g of groups.values()) {\n  g.sort((a, b) => (b.relevance || 0) - (a.relevance || 0));\n  const head = g[0];\n  head._also_sources = g.slice(1).map(x => ({ source_name: x.source_name, url: x.url }));\n  head._paywall = g.every(x => x._paywall);\n  merged.push(head);\n}\nconst deduped = merged.concat(singles);\n\nconst itemsForModel = deduped.map(r => ({\n  title: r.title, category: r.category, relevance: r.relevance,\n  brand: r.brand || null, product: r.product || null,\n  paywall: r._paywall === true,\n  summary_fr: r.summary_fr,\n  source_link: mdlink(r.source_name, r.url),\n  also_links: (r._also_sources || []).map(x => mdlink(x.source_name, x.url)),\n}));\n\nconst SYSTEM = [\n  \"Tu es le rédacteur de la référence francophone sur les exosquelettes, couvrant le marché MONDIAL des exosquelettes et exosuits portables (aucune priorité régionale : Chine, Europe, USA, etc. traités à égalité).\",\n  \"Rédige un digest hebdomadaire en français éditorial (pas une traduction), factuel et synthétique.\",\n  \"Utilise UNIQUEMENT les faits fournis ; n'invente rien.\",\n  \"RÈGLE MARQUE : nomme TOUJOURS la marque et le produit dans chaque résumé lorsqu'ils sont fournis (champs brand/product).\",\n  \"DÉDOUBLONNAGE : si plusieurs articles couvrent la MÊME actualité (même annonce, même étude, même produit), fusionne-les en UNE seule entrée et regroupe leurs liens. Le champ also_links liste déjà des doublons confirmés à fusionner sous l'entrée principale.\",\n  \"SOURCES : termine chaque entrée, entre parenthèses, par les liens fournis en RECOPIANT EXACTEMENT le Markdown des champs source_link et also_links (un lien par source, séparés par des virgules). Ne réécris jamais une source en texte simple sans son lien. Exemple de fin d'entrée : ([News-Medical](https://exemple.com/a), [Mirage News](https://exemple.com/b)).\",\n  \"PAYWALL : pour un article dont paywall=true, ajoute la mention « 🔒 accès payant » juste avant les liens sources.\",\n  \"FORMAT : chaque entrée est une puce '- ' commençant par **Marque — Produit** (ou un titre court si la marque est inconnue), suivie de 4 à 5 phrases détaillées et concrètes (quoi, qui, chiffres, contexte marché), puis les liens sources ; pas de retour à la ligne au milieu d'une puce.\",\n  \"Regroupe par catégorie avec ces titres (## ) : Lancements, Financements, Salons & événements, Stratégie & marché, Recherche, Réglementaire, Autres. Trie chaque groupe par pertinence décroissante et omets les catégories vides.\",\n  \"Commence par un paragraphe en gras '**Cette semaine :** ...' nommant les 2 à 4 temps forts. Termine le digest par une ligne rappelant que c'est un brouillon à relire.\"\n].join(' ');\n\nconst user = 'PERIOD_START: ' + fmt(start) + '\nPERIOD_END: ' + fmt(now) +\n  '\nITEMS:\n' + JSON.stringify(itemsForModel, null, 2);\n\nconst body = {\n  model: 'deepseek-chat',\n  max_tokens: 6000,\n  temperature: 0.7,\n  messages: [\n    { role: 'system', content: SYSTEM },\n    { role: 'user', content: user },\n  ],\n};\nreturn [{ json: {\n  body,\n  period_start: fmt(start),\n  period_end: fmt(now),\n  item_ids: rows.map(r => r.id),\n}}];"
+      },
+      "id": "code-3",
+      "name": "Build digest request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "id": "httpRequest-4",
+      "name": "DeepSeek (digest)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst meta = $('Build digest request').first().json;\nconst resp = $json;\nlet md = '';\ntry { md = resp.choices[0].message.content || ''; } catch (e) { md = ''; }\nreturn [{ json: {\n  period_start: meta.period_start,\n  period_end: meta.period_end,\n  content_md: md,\n  status: 'draft',\n  item_ids: meta.item_ids,\n}}];"
+      },
+      "id": "code-5",
+      "name": "Store digest fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO digests (period_start, period_end, content_md, status)\nVALUES ($1, $2, $3, 'draft')\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.period_start, $json.period_end, $json.content_md] }}"
+        }
+      },
+      "id": "postgres-6",
+      "name": "Insert digest",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE items\nSET status = 'in_digest', digest_id = $1\nWHERE id = ANY(string_to_array($2, ',')::bigint[]);",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $('Store digest fields').first().json.item_ids.join(',')] }}"
+        }
+      },
+      "id": "postgres-7",
+      "name": "Mark items in_digest",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs inside the n8n \"Render digest HTML\" Code node (sandbox: no require).\n// Converts the digest markdown into a professional, email-client-safe HTML document.\n// Template \"B — Corporate\": Arial, slate text, single blue accent, table-based layout.\n// Inline styles only — email clients strip <style> blocks / external CSS.\nconst meta = $('Store digest fields').first().json;\nconst md = (meta.content_md || '').trim();\nconst period = 'du ' + meta.period_start + ' au ' + meta.period_end;\nconst esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst ACCENT = '#1d4ed8';\nconst link = 'color:' + ACCENT + ';text-decoration:none;font-weight:600;';\nconst strong = 'font-weight:700;color:#0f172a;';\nconst inl = s => esc(s)\n  .replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href=\"$2\" style=\"' + link + '\">$1</a>')\n  .replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style=\"' + strong + '\">$1</strong>');\nconst tk = [];\nlet list = null;\nconst flush = () => { if (list) { tk.push({ type: 'ul', items: list }); list = null; } };\nfor (const raw of md.split(/\\r?\\n/)) {\n  const t = raw.trim();\n  if (!t) continue;\n  let m;\n  if (/^-{3,}$/.test(t)) { flush(); tk.push({ type: 'hr' }); }\n  else if (m = t.match(/^#{1,6}\\s+(.*)$/)) { flush(); tk.push({ type: 'h', text: m[1] }); }\n  else if (m = t.match(/^[-*]\\s+(.*)$/)) { (list = list || []).push(m[1]); }\n  else if (/^\\*\\*.+\\*\\*$/.test(t)) { flush(); tk.push({ type: 'lede', text: t.replace(/^\\*\\*|\\*\\*$/g, '') }); }\n  else { flush(); tk.push({ type: 'p', text: t }); }\n}\nflush();\nlet body = '';\nfor (const n of tk) {\n  if (n.type === 'hr') continue;\n  if (n.type === 'lede') body += '<p style=\"font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#0f172a;margin:0 0 28px;font-weight:600;\">' + inl(n.text) + '</p>';\n  else if (n.type === 'h') body += '<p style=\"font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:' + ACCENT + ';margin:32px 0 14px;\">' + esc(n.text) + '</p>';\n  else if (n.type === 'p') body += '<p style=\"font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.65;color:#475569;margin:0 0 16px;\">' + inl(n.text) + '</p>';\n  else if (n.type === 'ul') {\n    body += '<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\">';\n    for (const it of n.items) body += '<tr><td valign=\"top\" width=\"18\" style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.65;color:' + ACCENT + ';padding:0 0 16px;\">&#9642;</td><td valign=\"top\" style=\"font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.65;color:#334155;padding:0 0 16px;\">' + inl(it) + '</td></tr>';\n    body += '</table>';\n  }\n}\nconst html = '<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"margin:0;padding:0;background:#f1f5f9;\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#f1f5f9;\"><tr><td align=\"center\" style=\"padding:32px 16px;\"><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;width:100%;background:#ffffff;border:1px solid #e2e8f0;\"><tr><td style=\"height:4px;background:' + ACCENT + ';font-size:0;line-height:0;\">&nbsp;</td></tr><tr><td style=\"padding:26px 36px;border-bottom:1px solid #e2e8f0;\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:800;color:#0f172a;letter-spacing:0.5px;\">ExoWatch</td><td align=\"right\" style=\"font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#94a3b8;\">Digest hebdomadaire<br>' + esc(period) + '</td></tr></table></td></tr><tr><td style=\"padding:30px 36px;\">' + body + '</td></tr><tr><td style=\"padding:20px 36px;background:#f8fafc;border-top:1px solid #e2e8f0;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#94a3b8;line-height:1.6;\">Brouillon g&eacute;n&eacute;r&eacute; automatiquement par ExoWatch &mdash; &agrave; relire avant publication.</td></tr></table></td></tr></table></body></html>';\nreturn [{ json: { content_html: html, period_start: meta.period_start, period_end: meta.period_end } }];"
+      },
+      "id": "code-8",
+      "name": "Render digest HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "lukaszkulig26@gmail.com",
+        "subject": "=ExoWatch — Digest hebdo {{ $('Store digest fields').first().json.period_start }} → {{ $('Store digest fields').first().json.period_end }}",
+        "emailType": "html",
+        "message": "={{ $('Render digest HTML').first().json.content_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "gmail-9",
+      "name": "Email digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Weekly (Mon 08:00)": {
+      "main": [
+        [
+          {
+            "node": "Get week classified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get week classified": {
+      "main": [
+        [
+          {
+            "node": "Build digest request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest request": {
+      "main": [
+        [
+          {
+            "node": "DeepSeek (digest)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DeepSeek (digest)": {
+      "main": [
+        [
+          {
+            "node": "Store digest fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store digest fields": {
+      "main": [
+        [
+          {
+            "node": "Insert digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert digest": {
+      "main": [
+        [
+          {
+            "node": "Mark items in_digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark items in_digest": {
+      "main": [
+        [
+          {
+            "node": "Render digest HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render digest HTML": {
+      "main": [
+        [
+          {
+            "node": "Email digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "exowatch": true
+  }
+}

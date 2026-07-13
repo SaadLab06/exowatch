@@ -1,0 +1,221 @@
+{
+  "name": "ExoWatch — 03 Classification",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "scheduleTrigger-1",
+      "name": "Every 10 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, url, title, raw_text, language FROM items\nWHERE status = 'new'\nORDER BY created_at\nLIMIT 50;",
+        "options": {}
+      },
+      "id": "postgres-2",
+      "name": "Get new items",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "splitInBatches-3",
+      "name": "Loop Over Items",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst TODAY = new Date().toISOString().slice(0, 10);\nconst SYSTEM = [\n  \"You are a classifier for an exoskeleton market-intelligence pipeline tracking the WORLDWIDE wearable-exoskeleton product market (powered exosuits; assistive, rehab, industrial and consumer exoskeletons for humans).\",\n  \"Return EXACTLY ONE JSON object and nothing else (no prose, no code fence).\",\n  \"Base everything ONLY on the provided title/text; never invent facts, numbers, dates or names.\",\n  \"category is one of: lancement, levée_de_fonds, salon, stratégie, recherche, réglementaire, autre.\",\n  \"relevance is a number in [0,1] (two decimals).\",\n  \"brand = the company/brand behind the device (e.g. Hypershell, Wandercraft, Ottobock), or null if none is named. product = the specific product/model name (e.g. Hypershell Pro X), or null.\",\n  \"is_exo_product = true ONLY if this is about a physical wearable or robotic exoskeleton/exosuit for humans. Set FALSE for unrelated senses of the word exosquelette/exoskeleton (insect or animal anatomy, cell biology, cytoskeleton, metaphors, video games).\",\n  \"is_stale = true if the article's main hook is a time-bound event, competition, deadline or trade show that has ALREADY ENDED before TODAY and carries no lasting product, funding or research substance; otherwise false.\",\n  \"paywall = true if the text indicates the content is locked behind paid access (subscribe to read, for subscribers, truncated teaser); otherwise false.\",\n  \"summary_fr = 2 to 3 factual French sentences; ALWAYS name the brand and product when they are known.\",\n  'Shape: {\"category\":\"...\",\"relevance\":0.0,\"brand\":null,\"product\":null,\"is_exo_product\":true,\"is_stale\":false,\"paywall\":false,\"summary_fr\":\"...\"}'\n].join(' ');\n\nconst j = $json;\nconst user = [\n  'TODAY: ' + TODAY,\n  'TITLE: ' + (j.title || ''),\n  'URL: ' + (j.url || ''),\n  'LANGUAGE: ' + (j.language || ''),\n  'TEXT:',\n  (j.raw_text || '').slice(0, 6000)\n].join('\n');\n\nconst body = {\n  model: 'deepseek-chat',\n  max_tokens: 500,\n  temperature: 0,\n  response_format: { type: 'json_object' },\n  messages: [\n    { role: 'system', content: SYSTEM },\n    { role: 'user', content: user },\n  ],\n};\nreturn [{ json: { item_id: j.id, body } }];"
+      },
+      "id": "code-4",
+      "name": "Build classify request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "id": "httpRequest-5",
+      "name": "DeepSeek (classify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst DISCARD = 0.30;\nconst item_id = $('Build classify request').first().json.item_id;\nconst resp = $json;\nlet text = '';\ntry { text = resp.choices[0].message.content || ''; } catch (e) { text = ''; }\nlet parsed;\ntry { parsed = JSON.parse(text.trim()); }\ncatch (e) {\n  return [{ json: { id: item_id, category: null, relevance: null, summary_fr: null, brand: null, product: null, paywall: false, status: 'new' } }];\n}\nconst relevance = Number(parsed.relevance);\nconst isExo = parsed.is_exo_product !== false;\nconst isStale = parsed.is_stale === true;\nlet status = 'classified';\nif (!isExo) status = 'discarded';\nelse if (isStale) status = 'discarded';\nelse if (isFinite(relevance) && relevance < DISCARD) status = 'discarded';\nreturn [{ json: {\n  id: item_id,\n  category: parsed.category || null,\n  relevance: isFinite(relevance) ? relevance : null,\n  summary_fr: parsed.summary_fr || null,\n  brand: parsed.brand || null,\n  product: parsed.product || null,\n  paywall: parsed.paywall === true,\n  status,\n}}];"
+      },
+      "id": "code-6",
+      "name": "Parse + decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE items\nSET category = $2, relevance = $3, summary_fr = $4, status = $5, brand = $6, product = $7, paywall = $8\nWHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.category, $json.relevance, $json.summary_fr, $json.status, $json.brand, $json.product, $json.paywall] }}"
+        }
+      },
+      "id": "postgres-7",
+      "name": "Write back",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        360
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noOp-8",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Every 10 min": {
+      "main": [
+        [
+          {
+            "node": "Get new items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get new items": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build classify request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build classify request": {
+      "main": [
+        [
+          {
+            "node": "DeepSeek (classify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DeepSeek (classify)": {
+      "main": [
+        [
+          {
+            "node": "Parse + decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse + decide": {
+      "main": [
+        [
+          {
+            "node": "Write back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write back": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "exowatch": true
+  }
+}

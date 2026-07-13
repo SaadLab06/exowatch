@@ -1,0 +1,311 @@
+{
+  "name": "ExoWatch — 02 Scraper trigger",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "scheduleTrigger-1",
+      "name": "Every 6 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, scraper_key, language, COALESCE(feed_url, url) AS listing_url\nFROM sources\nWHERE active AND intake_method = 'scrape' AND scraper_key IS NOT NULL;",
+        "options": {}
+      },
+      "id": "postgres-2",
+      "name": "Get scrape sources",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "splitInBatches-3",
+      "name": "Loop Over Sources",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/scrape",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ scraper_key: $json.scraper_key, source_id: $json.id, language: $json.language, params: { url: $json.listing_url } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "httpRequest-4",
+      "name": "POST /scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        360
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function _sha256(ascii){\n  function rr(v,a){ return (v>>>a)|(v<<(32-a)); }\n  var mp=Math.pow, mw=mp(2,32), i,j,res='', words=[], bits=ascii.length*8;\n  var hash=_sha256.h=_sha256.h||[], k=_sha256.k=_sha256.k||[], pc=k.length, comp={};\n  for(var c=2; pc<64; c++){ if(!comp[c]){ for(i=0;i<313;i+=c) comp[i]=c; hash[pc]=(mp(c,.5)*mw)|0; k[pc++]=(mp(c,1/3)*mw)|0; } }\n  ascii+='\\x80'; while(ascii.length%64-56) ascii+='\\x00';\n  for(i=0;i<ascii.length;i++){ j=ascii.charCodeAt(i); if(j>>8) return; words[i>>2]|=j<<((3-i)%4)*8; }\n  words[words.length]=(bits/mw)|0; words[words.length]=bits;\n  for(j=0;j<words.length;){\n    var w=words.slice(j,j+=16), oh=hash; hash=hash.slice(0,8);\n    for(i=0;i<64;i++){\n      var w15=w[i-15], w2=w[i-2], a=hash[0], e=hash[4];\n      var t1=hash[7]+(rr(e,6)^rr(e,11)^rr(e,25))+((e&hash[5])^((~e)&hash[6]))+k[i]\n        +(w[i]=(i<16)?w[i]:(w[i-16]+(rr(w15,7)^rr(w15,18)^(w15>>>3))+w[i-7]+(rr(w2,17)^rr(w2,19)^(w2>>>10)))|0);\n      var t2=(rr(a,2)^rr(a,13)^rr(a,22))+((a&hash[1])^(a&hash[2])^(hash[1]&hash[2]));\n      hash=[(t1+t2)|0].concat(hash); hash[4]=(hash[4]+t1)|0;\n    }\n    for(i=0;i<8;i++) hash[i]=(hash[i]+oh[i])|0;\n  }\n  for(i=0;i<8;i++) for(j=3;j+1;j--){ var b=(hash[i]>>(j*8))&255; res+=((b<16)?0:'')+b.toString(16); }\n  return res;\n}\nfunction _utf8(s){ var e=encodeURIComponent(s), o='', i; for(i=0;i<e.length;i++){ if(e[i]==='%'){ o+=String.fromCharCode(parseInt(e.substring(i+1,i+3),16)); i+=2; } else o+=e[i]; } return o; }\nfunction dedupHash(s){ return _sha256(_utf8(s)); }\nvar TRACK = ['fbclid','gclid','dclid','gbraid','wbraid','msclkid','yclid','mc_eid','mc_cid','igshid','_hsenc','_hsmi','twclid','ttclid','vero_id','oly_anon_id','oly_enc_id','wickedid'];\nfunction _isDigits(s){ if(!s) return false; for(var i=0;i<s.length;i++){ var c=s.charCodeAt(i); if(c<48||c>57) return false; } return true; }\nfunction canon(raw){\n  raw = String(raw).trim();\n  var hi = raw.indexOf('#'); if (hi>=0) raw = raw.slice(0,hi);\n  var ss = raw.indexOf('://'); if (ss<0) throw new Error('Invalid URL: ' + raw);\n  var rawScheme = raw.slice(0,ss).toLowerCase();\n  var rest = raw.slice(ss+3);\n  var queryStr=''; var qi=rest.indexOf('?'); if(qi>=0){ queryStr=rest.slice(qi+1); rest=rest.slice(0,qi); }\n  var authority=rest, path=''; var sl=rest.indexOf('/'); if(sl>=0){ authority=rest.slice(0,sl); path=rest.slice(sl); }\n  var at=authority.lastIndexOf('@'); if(at>=0) authority=authority.slice(at+1);\n  var host=authority, port=''; var co=authority.lastIndexOf(':');\n  if(co>=0 && _isDigits(authority.slice(co+1))){ host=authority.slice(0,co); port=authority.slice(co+1); }\n  host=host.toLowerCase(); if(host.indexOf('www.')===0) host=host.slice(4);\n  if((rawScheme==='https'&&port==='443')||(rawScheme==='http'&&port==='80')) port='';\n  var portStr = port ? (':'+port) : '';\n  if(path.length>1 && path.charAt(path.length-1)==='/') path=path.slice(0,-1); if(path==='/') path='';\n  function dec(s){ try { return decodeURIComponent(s.split('+').join(' ')); } catch(e){ return s; } }\n  var kept=[];\n  if(queryStr){ var parts=queryStr.split('&'); for(var pi2=0;pi2<parts.length;pi2++){ var pair=parts[pi2]; if(!pair) continue; var eq=pair.indexOf('='); var dk=dec(eq>=0?pair.slice(0,eq):pair); var dv=dec(eq>=0?pair.slice(eq+1):''); var lk=dk.toLowerCase(); if(TRACK.indexOf(lk)>=0 || lk.indexOf('utm_')===0) continue; kept.push([dk,dv]); } }\n  kept.sort(function(a,b){ return a[0]<b[0]?-1:a[0]>b[0]?1:(a[1]<b[1]?-1:a[1]>b[1]?1:0); });\n  var q = kept.length ? ('?'+kept.map(function(p){ return encodeURIComponent(p[0])+'='+encodeURIComponent(p[1]); }).join('&')) : '';\n  return 'https://' + host + portStr + path + q;\n}\n\nconst resp = $input.first().json;          // ScrapeResponse from the service\nconst src  = $('Loop Over Sources').first().json;\nconst out = [];\n\n// run_logs row (always emitted) — paired item carries _is_log so the next node can split.\nout.push({ json: {\n  _kind: 'run_log',\n  source_id: src.id,\n  items_found: resp.items_found || 0,\n  status: resp.status === 'ok' ? 'ok' : 'error',\n  error_message: resp.error_message || null,\n}});\n\nif (resp.status === 'ok') {\n  for (const it of (resp.items || [])) {\n    let canonical_url, dedup_hash;\n    try { canonical_url = canon(it.url); dedup_hash = dedupHash(canonical_url); } catch (e) { continue; }\n    out.push({ json: { _kind: 'item', ...it, canonical_url, dedup_hash } });\n  }\n}\nreturn out;"
+      },
+      "id": "code-5",
+      "name": "Normalize + log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json._kind }}",
+              "rightValue": "item",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-6",
+      "name": "Split items / logs",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": "items"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source_id": "={{ $json.source_id }}",
+            "url": "={{ $json.url }}",
+            "canonical_url": "={{ $json.canonical_url }}",
+            "dedup_hash": "={{ $json.dedup_hash }}",
+            "title": "={{ $json.title }}",
+            "raw_text": "={{ $json.raw_text }}",
+            "published_at": "={{ $json.published_at }}",
+            "language": "={{ $json.language }}"
+          }
+        },
+        "options": {
+          "skipOnConflict": true
+        }
+      },
+      "id": "postgres-7",
+      "name": "Upsert items",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": "run_logs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source_id": "={{ $json.source_id }}",
+            "items_found": "={{ $json.items_found }}",
+            "status": "={{ $json.status }}",
+            "error_message": "={{ $json.error_message }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "postgres-8",
+      "name": "Insert run_log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        440
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noOp-9",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Every 6 hours": {
+      "main": [
+        [
+          {
+            "node": "Get scrape sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get scrape sources": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Sources": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "POST /scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /scrape": {
+      "main": [
+        [
+          {
+            "node": "Normalize + log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize + log": {
+      "main": [
+        [
+          {
+            "node": "Split items / logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split items / logs": {
+      "main": [
+        [
+          {
+            "node": "Upsert items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert run_log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert items": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert run_log": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "exowatch": true
+  }
+}

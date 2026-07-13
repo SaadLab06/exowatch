@@ -1,0 +1,176 @@
+{
+  "name": "ExoWatch — 05 Monitoring",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "scheduleTrigger-1",
+      "name": "Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH recent AS (\n  SELECT source_id, status, run_at,\n         row_number() OVER (PARTITION BY source_id ORDER BY run_at DESC) AS rn\n  FROM run_logs\n)\nSELECT s.id, s.name,\n       COUNT(*) FILTER (WHERE r.rn <= 3 AND r.status = 'error') AS recent_errors,\n       MAX(r.run_at) FILTER (WHERE r.status = 'ok') AS last_ok\nFROM sources s\nJOIN recent r ON r.source_id = s.id\nWHERE s.active\nGROUP BY s.id, s.name\nHAVING COUNT(*) FILTER (WHERE r.rn <= 3 AND r.status = 'error') >= 3\n    OR (MAX(r.run_at) FILTER (WHERE r.status = 'ok') IS NOT NULL\n        AND MAX(r.run_at) FILTER (WHERE r.status = 'ok') < now() - interval '3 days');",
+        "options": {}
+      },
+      "id": "postgres-2",
+      "name": "Find unhealthy sources",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "number",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-3",
+      "name": "Any problems?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst rows = $input.all().map(e => e.json);\nconst lines = rows.map(r =>\n  '• ' + r.name + ' (id ' + r.id + ') — recent_errors=' + (r.recent_errors || 0) +\n  ', last_ok=' + (r.last_ok || 'never'));\nreturn [{ json: {\n  alert_subject: 'ExoWatch: ' + rows.length + ' source(s) unhealthy',\n  alert_text: 'These sources look dead or broken:\\n\\n' + lines.join('\\n'),\n}}];"
+      },
+      "id": "code-4",
+      "name": "Build alert text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "saadlabri7@gmail.com",
+        "subject": "={{ $json.alert_subject }}",
+        "emailType": "text",
+        "message": "={{ $json.alert_text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "gmail-5",
+      "name": "Send Gmail alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noOp-6",
+      "name": "All healthy",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        380
+      ]
+    }
+  ],
+  "connections": {
+    "Hourly": {
+      "main": [
+        [
+          {
+            "node": "Find unhealthy sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find unhealthy sources": {
+      "main": [
+        [
+          {
+            "node": "Any problems?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any problems?": {
+      "main": [
+        [
+          {
+            "node": "Build alert text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "All healthy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert text": {
+      "main": [
+        [
+          {
+            "node": "Send Gmail alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "exowatch": true
+  }
+}

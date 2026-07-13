@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://exowatch/prompts/classify.schema.json",
+  "title": "ExoWatch classifier output",
+  "description": "Strict shape returned by the classify prompt. Used by n8n to validate model output before writing to items.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["category", "relevance", "brand", "product", "is_exo_product", "is_stale", "paywall", "summary_fr"],
+  "properties": {
+    "category": {
+      "type": "string",
+      "enum": ["lancement", "levée_de_fonds", "salon", "stratégie", "recherche", "réglementaire", "autre"]
+    },
+    "relevance": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "brand": {
+      "type": ["string", "null"],
+      "description": "Company/brand behind the device (e.g. Hypershell, Wandercraft, Ottobock), or null if none is named."
+    },
+    "product": {
+      "type": ["string", "null"],
+      "description": "Specific product/model name (e.g. Hypershell Pro X), or null if not mentioned."
+    },
+    "is_exo_product": {
+      "type": "boolean",
+      "description": "true ONLY if this is about a physical wearable or robotic exoskeleton/exosuit for humans. false for unrelated uses (insect anatomy, cell biology, cytoskeleton, metaphors, video games)."
+    },
+    "is_stale": {
+      "type": "boolean",
+      "description": "true if the article's main hook is a time-bound event that has already ended before TODAY and carries no lasting product, funding or research substance."
+    },
+    "paywall": {
+      "type": "boolean",
+      "description": "true if the text indicates content is locked behind paid access (subscribe to read, for subscribers, truncated teaser)."
+    },
+    "summary_fr": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600,
+      "description": "2 to 3 factual French sentences. Always names the brand and product when they are known."
+    }
+  }
+}

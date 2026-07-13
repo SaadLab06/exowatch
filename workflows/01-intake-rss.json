@@ -1,0 +1,290 @@
+{
+  "name": "ExoWatch — 01 Intake (RSS + Google Alerts)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "scheduleTrigger-1",
+      "name": "Every 30 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, feed_url, language FROM sources\nWHERE active AND feed_url IS NOT NULL\n  AND intake_method IN ('rss','google_alert');",
+        "options": {}
+      },
+      "id": "postgres-2",
+      "name": "Get RSS sources",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "splitInBatches-3",
+      "name": "Loop Over Sources",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.feed_url }}",
+        "options": {}
+      },
+      "id": "rssFeedRead-4",
+      "name": "Read RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        360
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function _sha256(ascii){\n  function rr(v,a){ return (v>>>a)|(v<<(32-a)); }\n  var mp=Math.pow, mw=mp(2,32), i,j,res='', words=[], bits=ascii.length*8;\n  var hash=_sha256.h=_sha256.h||[], k=_sha256.k=_sha256.k||[], pc=k.length, comp={};\n  for(var c=2; pc<64; c++){ if(!comp[c]){ for(i=0;i<313;i+=c) comp[i]=c; hash[pc]=(mp(c,.5)*mw)|0; k[pc++]=(mp(c,1/3)*mw)|0; } }\n  ascii+='\\x80'; while(ascii.length%64-56) ascii+='\\x00';\n  for(i=0;i<ascii.length;i++){ j=ascii.charCodeAt(i); if(j>>8) return; words[i>>2]|=j<<((3-i)%4)*8; }\n  words[words.length]=(bits/mw)|0; words[words.length]=bits;\n  for(j=0;j<words.length;){\n    var w=words.slice(j,j+=16), oh=hash; hash=hash.slice(0,8);\n    for(i=0;i<64;i++){\n      var w15=w[i-15], w2=w[i-2], a=hash[0], e=hash[4];\n      var t1=hash[7]+(rr(e,6)^rr(e,11)^rr(e,25))+((e&hash[5])^((~e)&hash[6]))+k[i]\n        +(w[i]=(i<16)?w[i]:(w[i-16]+(rr(w15,7)^rr(w15,18)^(w15>>>3))+w[i-7]+(rr(w2,17)^rr(w2,19)^(w2>>>10)))|0);\n      var t2=(rr(a,2)^rr(a,13)^rr(a,22))+((a&hash[1])^(a&hash[2])^(hash[1]&hash[2]));\n      hash=[(t1+t2)|0].concat(hash); hash[4]=(hash[4]+t1)|0;\n    }\n    for(i=0;i<8;i++) hash[i]=(hash[i]+oh[i])|0;\n  }\n  for(i=0;i<8;i++) for(j=3;j+1;j--){ var b=(hash[i]>>(j*8))&255; res+=((b<16)?0:'')+b.toString(16); }\n  return res;\n}\nfunction _utf8(s){ var e=encodeURIComponent(s), o='', i; for(i=0;i<e.length;i++){ if(e[i]==='%'){ o+=String.fromCharCode(parseInt(e.substring(i+1,i+3),16)); i+=2; } else o+=e[i]; } return o; }\nfunction dedupHash(s){ return _sha256(_utf8(s)); }\nvar TRACK = ['fbclid','gclid','dclid','gbraid','wbraid','msclkid','yclid','mc_eid','mc_cid','igshid','_hsenc','_hsmi','twclid','ttclid','vero_id','oly_anon_id','oly_enc_id','wickedid'];\nfunction _isDigits(s){ if(!s) return false; for(var i=0;i<s.length;i++){ var c=s.charCodeAt(i); if(c<48||c>57) return false; } return true; }\nfunction canon(raw){\n  raw = String(raw).trim();\n  var hi = raw.indexOf('#'); if (hi>=0) raw = raw.slice(0,hi);\n  var ss = raw.indexOf('://'); if (ss<0) throw new Error('Invalid URL: ' + raw);\n  var rawScheme = raw.slice(0,ss).toLowerCase();\n  var rest = raw.slice(ss+3);\n  var queryStr=''; var qi=rest.indexOf('?'); if(qi>=0){ queryStr=rest.slice(qi+1); rest=rest.slice(0,qi); }\n  var authority=rest, path=''; var sl=rest.indexOf('/'); if(sl>=0){ authority=rest.slice(0,sl); path=rest.slice(sl); }\n  var at=authority.lastIndexOf('@'); if(at>=0) authority=authority.slice(at+1);\n  var host=authority, port=''; var co=authority.lastIndexOf(':');\n  if(co>=0 && _isDigits(authority.slice(co+1))){ host=authority.slice(0,co); port=authority.slice(co+1); }\n  host=host.toLowerCase(); if(host.indexOf('www.')===0) host=host.slice(4);\n  if((rawScheme==='https'&&port==='443')||(rawScheme==='http'&&port==='80')) port='';\n  var portStr = port ? (':'+port) : '';\n  if(path.length>1 && path.charAt(path.length-1)==='/') path=path.slice(0,-1); if(path==='/') path='';\n  function dec(s){ try { return decodeURIComponent(s.split('+').join(' ')); } catch(e){ return s; } }\n  var kept=[];\n  if(queryStr){ var parts=queryStr.split('&'); for(var pi2=0;pi2<parts.length;pi2++){ var pair=parts[pi2]; if(!pair) continue; var eq=pair.indexOf('='); var dk=dec(eq>=0?pair.slice(0,eq):pair); var dv=dec(eq>=0?pair.slice(eq+1):''); var lk=dk.toLowerCase(); if(TRACK.indexOf(lk)>=0 || lk.indexOf('utm_')===0) continue; kept.push([dk,dv]); } }\n  kept.sort(function(a,b){ return a[0]<b[0]?-1:a[0]>b[0]?1:(a[1]<b[1]?-1:a[1]>b[1]?1:0); });\n  var q = kept.length ? ('?'+kept.map(function(p){ return encodeURIComponent(p[0])+'='+encodeURIComponent(p[1]); }).join('&')) : '';\n  return 'https://' + host + portStr + path + q;\n}\n\nconst src = $('Loop Over Sources').first().json;   // the source this batch is for\nconst out = [];\nfor (const e of $input.all()) {\n  const j = e.json;\n  const url = j.link || j.url || j.guid;\n  if (!url) continue;\n  let canonical_url, dedup_hash;\n  try { canonical_url = canon(url); dedup_hash = dedupHash(canonical_url); }\n  catch (err) { continue; }   // skip unparseable URLs (dead-letter could log instead)\n  out.push({ json: {\n    source_id: src.id,\n    language: src.language,\n    url,\n    title: (j.title || '').trim(),\n    raw_text: j.contentSnippet || j.content || null,\n    published_at: j.isoDate || j.pubDate || null,\n    canonical_url,\n    dedup_hash,\n  }});\n}\nreturn out;"
+      },
+      "id": "code-5",
+      "name": "Map + Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst MAX_AGE_DAYS = 14;\nconst cutoff = Date.now() - MAX_AGE_DAYS * 864e5;\nreturn $input.all().filter(e => {\n  const p = e.json.published_at;\n  if (!p) return true;\n  const ts = Date.parse(p);\n  return isNaN(ts) ? true : ts >= cutoff;\n});"
+      },
+      "id": "code-7",
+      "name": "Drop stale",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        990,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": "items"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source_id": "={{ $json.source_id }}",
+            "url": "={{ $json.url }}",
+            "canonical_url": "={{ $json.canonical_url }}",
+            "dedup_hash": "={{ $json.dedup_hash }}",
+            "title": "={{ $json.title }}",
+            "raw_text": "={{ $json.raw_text }}",
+            "published_at": "={{ $json.published_at }}",
+            "language": "={{ $json.language }}"
+          }
+        },
+        "options": {
+          "skipOnConflict": true
+        }
+      },
+      "id": "postgres-6",
+      "name": "Upsert items",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst src = $('Loop Over Sources').first().json;\nlet found = 0, status = 'ok', err = null;\ntry {\n  const rss = $('Read RSS').all();\n  const withLink = rss.filter(e => e.json && e.json.link);\n  found = withLink.length;\n  const errored = rss.some(e => e.json && (e.json.error || (e.json.feed_url && !e.json.link)));\n  if (errored) { status = 'error'; err = 'feed read failed'; found = 0; }\n} catch (e) { status = 'error'; err = String((e && e.message) || e); }\nreturn [{ json: { source_id: src.id, items_found: found, status, error_message: err } }];"
+      },
+      "id": "code-8",
+      "name": "Build run log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO run_logs (source_id, items_found, status, error_message)\nVALUES ($1, $2, $3, $4);",
+        "options": {
+          "queryReplacement": "={{ [$json.source_id, $json.items_found, $json.status, $json.error_message] }}"
+        }
+      },
+      "id": "postgres-9",
+      "name": "Log run",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noOp-10",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Every 30 min": {
+      "main": [
+        [
+          {
+            "node": "Get RSS sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get RSS sources": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Sources": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read RSS": {
+      "main": [
+        [
+          {
+            "node": "Map + Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map + Normalize": {
+      "main": [
+        [
+          {
+            "node": "Drop stale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drop stale": {
+      "main": [
+        [
+          {
+            "node": "Upsert items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert items": {
+      "main": [
+        [
+          {
+            "node": "Build run log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build run log": {
+      "main": [
+        [
+          {
+            "node": "Log run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log run": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "exowatch": true
+  }
+}

@@ -1,0 +1,7 @@
+# ExoWatch scraper service — RUNTIME dependencies.
+# DELIBERATELY no database driver (psycopg/asyncpg/sqlalchemy/...): this service
+# returns items and never writes to Postgres. n8n is the single write path (PRD §5, §9).
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+playwright>=1.43
